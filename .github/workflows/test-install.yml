@@ -1,0 +1,88 @@
+name: Test installers
+on: { push: { branches: [test-install] } }
+permissions: { contents: read }
+defaults: { run: { shell: pwsh } }
+env: { BASE: "https://github.com/luthfinasa/kyoworx-download/releases/download" }
+jobs:
+  omnibus:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Download from the public link
+        run: |
+          curl.exe -fsSL -o "$env:RUNNER_TEMP\setup.exe" "$env:BASE/omnibus-v1.0.1/OMNIBUS-Setup-1.0.1.exe"; if ($LASTEXITCODE) { throw "download" }
+          $h = (Get-FileHash "$env:RUNNER_TEMP\setup.exe").Hash; $h
+          if ($h -ne "b8f33e042d3f346ace2806fcfe143586016a7e89867de2e748af62362a04e1ad") { throw "SHA-256" }
+      - name: Remove Python from PATH
+        run: |
+          ($env:PATH -split ';' | Where-Object { $_ -notmatch 'Python' }) -join ';' | ForEach-Object { "PATH=$_" } | Out-File $env:GITHUB_ENV -Append
+      - name: Install, use without a license, reinstall, uninstall
+        run: |
+          $ErrorActionPreference = "Stop"
+          $app = "$env:ProgramFiles\Kyoworx\OMNIBUS"; $svc = "KyoworxOmnibus"
+          function Install { $p = Start-Process "$env:RUNNER_TEMP\setup.exe" "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/LOG=$env:RUNNER_TEMP\i.log" -Wait -PassThru
+            if ($p.ExitCode) { Get-Content "$env:RUNNER_TEMP\i.log" -Tail 60; throw "install $($p.ExitCode)" } }
+          function Svc([string]$s) { for ($i=0; $i -lt 60; $i++) { if ("$((Get-Service $svc -ea 0).Status)" -eq $s) { return }; Start-Sleep 1 }; throw "service not $s" }
+          Install; (Get-ChildItem $app).Name -join ", "
+          if (Get-Service $svc -ea 0) { throw "service installed without asking" }
+          foreach ($f in "licenses\EULA.txt","licenses\THIRD_PARTY_NOTICES.txt","runtime\open-source\README.txt") { if (-not (Test-Path "$app\$f")) { throw "missing $f" } }
+          $cli = "$app\runtime\cli\omnibus-cli.exe"
+          $env:KYOWORX_OMNIBUS_DIR = "$env:RUNNER_TEMP\data"
+          & $cli version; if ($LASTEXITCODE) { throw "version" }
+          & $cli license status; if ($LASTEXITCODE) { throw "license" }
+          & $cli self-check; if ($LASTEXITCODE) { throw "self-check" }
+          $demo = "$app\runtime\app\examples\demo-modbus.omnibus.json"
+          $sim = Start-Process $cli "simulate","modbus","--port","5020" -PassThru -WindowStyle Hidden; Start-Sleep 4
+          & $cli test $demo plc1; $a = $LASTEXITCODE; & $cli run $demo --seconds 8; $b = $LASTEXITCODE
+          Stop-Process -Id $sim.Id -Force -ea 0; if ($a -or $b) { throw "demo $a $b" }
+          Get-ChildItem $env:KYOWORX_OMNIBUS_DIR -Recurse -File | Select-Object FullName, Length | Format-Table -AutoSize
+          $out = "$env:RUNNER_TEMP\gui.txt"; $g = Start-Process "$app\OMNIBUS.exe" "--self-test","`"$out`"" -Wait -PassThru
+          Get-Content $out -ea 0; if ($g.ExitCode) { throw "gui $($g.ExitCode)" }
+          Start-Process "$app\OMNIBUS.exe"; $m = $null
+          for ($i=0; $i -lt 60 -and -not $m; $i++) { Start-Sleep 1; $m = Get-Process OMNIBUS -ea 0 | Where-Object MainWindowTitle | Select-Object -First 1 }
+          if (-not $m) { throw "no window" }; "Window: $($m.MainWindowTitle)"; Stop-Process -Id $m.Id -Force
+          Remove-Item Env:KYOWORX_OMNIBUS_DIR
+          & $cli service install; if ($LASTEXITCODE) { throw "service install" }; & $cli service start; if ($LASTEXITCODE) { throw "service start" }; Svc "Running"
+          Install; Svc "Running"; "Reinstall with the service running: OK"
+          Start-Process "$app\unins000.exe" "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait
+          for ($i=0; $i -lt 60 -and (Test-Path $app); $i++) { Start-Sleep 1 }
+          if ((Test-Path $app) -or (Get-Service $svc -ea 0)) { throw "uninstall left files or service" }
+          "ALL OK"
+  extract:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Download from the public link
+        run: |
+          curl.exe -fsSL -o "$env:RUNNER_TEMP\setup.exe" "$env:BASE/extract-v1.0.0/EXTRACT-Setup-1.0.0.exe"; if ($LASTEXITCODE) { throw "download" }
+          $h = (Get-FileHash "$env:RUNNER_TEMP\setup.exe").Hash; $h
+          if ($h -ne "f8413c4501990243df5dd51a4e1e26aba6a602aa57f30e04b2f4ab7cf6c7b904") { throw "SHA-256" }
+      - name: Remove Python from PATH
+        run: |
+          ($env:PATH -split ';' | Where-Object { $_ -notmatch 'Python' }) -join ';' | ForEach-Object { "PATH=$_" } | Out-File $env:GITHUB_ENV -Append
+      - name: Install, open, uninstall
+        run: |
+          $ErrorActionPreference = "Stop"; $env:KYOWORX_LICENSE_DIR = "$env:RUNNER_TEMP\lic"; New-Item -ItemType Directory $env:KYOWORX_LICENSE_DIR | Out-Null
+          $app = "$env:LOCALAPPDATA\Programs\Kyoworx\EXTRACT"
+          function Run([string]$exe, [string[]]$a, [int]$min=5) { $p = Start-Process $exe $a -PassThru; $null = $p.Handle
+            if (-not $p.WaitForExit($min*60000)) { $p.Kill($true); throw "timeout $exe" }; $p.ExitCode }
+          if (Run "$env:RUNNER_TEMP\setup.exe" @("/CURRENTUSER","/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART")) { throw "install" }
+          (Get-ChildItem $app).Name -join ", "
+          foreach ($f in "licenses\EULA.txt","licenses\THIRD_PARTY_NOTICES.txt","runtime\open-source\README.txt") { if (-not (Test-Path "$app\$f")) { throw "missing $f" } }
+          Start-Process "$app\EXTRACT!.exe"; $m = $null
+          for ($i=0; $i -lt 60 -and -not $m; $i++) { Start-Sleep 1; $m = Get-Process EXTRACT -ea 0 | Where-Object MainWindowTitle | Select-Object -First 1 }
+          if (-not $m) { throw "no window" }; "Window: $($m.MainWindowTitle)"; Stop-Process -Id $m.Id -Force; Start-Sleep 2
+          "INSTALL AND WINDOW OK"
+      - name: Self-test (Free row limit, exports)
+        run: |
+          $ErrorActionPreference = "Stop"; $env:KYOWORX_LICENSE_DIR = "$env:RUNNER_TEMP\lic"
+          $app = "$env:LOCALAPPDATA\Programs\Kyoworx\EXTRACT"; $out = "$env:RUNNER_TEMP\self.txt"
+          $p = Start-Process "$app\EXTRACT!.exe" "--self-test","`"$out`"" -PassThru; $null = $p.Handle
+          $done = $p.WaitForExit(600000); Get-Content $out -Encoding utf8 -ea 0
+          if (-not $done) { $p.Kill($true); throw "timeout" }; if ($p.ExitCode) { throw "self-test $($p.ExitCode)" }
+      - name: Uninstall
+        run: |
+          $app = "$env:LOCALAPPDATA\Programs\Kyoworx\EXTRACT"
+          Start-Process "$app\unins000.exe" "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait
+          for ($i=0; $i -lt 60 -and (Test-Path $app); $i++) { Start-Sleep 1 }
+          if (Test-Path $app) { throw "uninstall left files" }; "ALL OK"
