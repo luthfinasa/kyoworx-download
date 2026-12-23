@@ -26,7 +26,7 @@ jobs:
           Start-Process "$env:APP\OMNIBUS.exe"; $m = $null
           for ($i=0; $i -lt 60 -and -not $m; $i++) { Start-Sleep 1; $m = Get-Process OMNIBUS -ea 0 | Where-Object MainWindowTitle | Select-Object -First 1 }
           if (-not $m) { throw "no window" }; "Window: $($m.MainWindowTitle)"; Stop-Process -Id $m.Id -Force
-      - name: Service: install and start
+      - name: Service install and start
         timeout-minutes: 4
         run: |
           & $env:CLI service install; if ($LASTEXITCODE) { throw "install" }; & $env:CLI service start; if ($LASTEXITCODE) { throw "start" }
