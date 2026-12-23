@@ -1,112 +1,109 @@
+'on':
+  push:
+    branches:
+    - test-install
 name: Test installers
-on: { push: { branches: [test-install] } }
-permissions: { contents: read }
-defaults: { run: { shell: pwsh } }
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: pwsh
 env:
-  URL: "https://github.com/luthfinasa/kyoworx-download/releases/download/omnibus-v1.0.1/OMNIBUS-Setup-1.0.1.exe"
-  APP: 'C:\Program Files\Kyoworx\OMNIBUS'
-  CLI: 'C:\Program Files\Kyoworx\OMNIBUS\runtime\cli\omnibus-cli.exe'
-  DEMO: 'C:\Program Files\Kyoworx\OMNIBUS\runtime\app\examples\demo-modbus.omnibus.json'
+  URL: https://github.com/luthfinasa/kyoworx-download/releases/download/omnibus-v1.0.1/OMNIBUS-Setup-1.0.1.exe
+  APP: C:\Program Files\Kyoworx\OMNIBUS
+  CLI: C:\Program Files\Kyoworx\OMNIBUS\runtime\cli\omnibus-cli.exe
+  DEMO: C:\Program Files\Kyoworx\OMNIBUS\runtime\app\examples\demo-modbus.omnibus.json
 jobs:
-  lifecycle:
+  all:
     runs-on: windows-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        n:
+        - 1
+        - 2
+        - 3
     steps:
-      - name: Download and install
-        timeout-minutes: 4
-        run: |
-          curl.exe -fsSL -o "$env:RUNNER_TEMP\setup.exe" $env:URL; if ($LASTEXITCODE) { throw "download" }
-          $p = Start-Process "$env:RUNNER_TEMP\setup.exe" "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -PassThru; $null = $p.Handle
-          if (-not $p.WaitForExit(180000)) { throw "timeout" }; if ($p.ExitCode) { throw "install $($p.ExitCode)" }
-          (Get-ChildItem $env:APP).Name -join ", "
-          if (Get-Service KyoworxOmnibus -ea 0) { throw "service installed without asking" }
-      - name: Open the window
-        timeout-minutes: 4
-        run: |
-          Start-Process "$env:APP\OMNIBUS.exe"; $m = $null
-          for ($i=0; $i -lt 60 -and -not $m; $i++) { Start-Sleep 1; $m = Get-Process OMNIBUS -ea 0 | Where-Object MainWindowTitle | Select-Object -First 1 }
-          if (-not $m) { throw "no window" }; "Window: $($m.MainWindowTitle)"; Stop-Process -Id $m.Id -Force
-      - name: Service install and start
-        timeout-minutes: 4
-        run: |
-          & $env:CLI service install; if ($LASTEXITCODE) { throw "install" }; & $env:CLI service start; if ($LASTEXITCODE) { throw "start" }
-          for ($i=0; $i -lt 60 -and "$((Get-Service KyoworxOmnibus -ea 0).Status)" -ne "Running"; $i++) { Start-Sleep 1 }; Get-Service KyoworxOmnibus
-          if ((Get-Service KyoworxOmnibus).Status -ne "Running") { throw "not running" }
-      - name: Reinstall while the service runs
-        timeout-minutes: 4
-        run: |
-          $p = Start-Process "$env:RUNNER_TEMP\setup.exe" "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -PassThru; $null = $p.Handle
-          if (-not $p.WaitForExit(180000)) { throw "timeout" }; if ($p.ExitCode) { throw "install $($p.ExitCode)" }
-          for ($i=0; $i -lt 60 -and "$((Get-Service KyoworxOmnibus -ea 0).Status)" -ne "Running"; $i++) { Start-Sleep 1 }
-          if ((Get-Service KyoworxOmnibus).Status -ne "Running") { throw "not running after reinstall" }; "OK"
-      - name: Uninstall
-        timeout-minutes: 4
-        run: |
-          $p = Start-Process "$env:APP\unins000.exe" "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -PassThru
-          for ($i=0; $i -lt 90 -and (Test-Path $env:APP); $i++) { Start-Sleep 1 }
-          if ((Test-Path $env:APP) -or (Get-Service KyoworxOmnibus -ea 0)) { throw "uninstall left files or service" }; "ALL OK"
-  cli:
-    runs-on: windows-latest
-    timeout-minutes: 15
-    steps:
-      - name: Download and install
-        timeout-minutes: 4
-        run: |
-          curl.exe -fsSL -o "$env:RUNNER_TEMP\setup.exe" $env:URL; if ($LASTEXITCODE) { throw "download" }
-          $p = Start-Process "$env:RUNNER_TEMP\setup.exe" "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -PassThru; $null = $p.Handle
-          if (-not $p.WaitForExit(180000)) { throw "timeout" }; if ($p.ExitCode) { throw "install $($p.ExitCode)" }
-          (Get-ChildItem $env:APP).Name -join ", "
-          if (Get-Service KyoworxOmnibus -ea 0) { throw "service installed without asking" }
-      - name: Version
-        timeout-minutes: 4
-        run: |
-          & $env:CLI version
-      - name: License status without a license
-        timeout-minutes: 4
-        run: |
-          & $env:CLI license status
-      - name: Demo device to file
-        timeout-minutes: 4
-        run: |
-          $sim = Start-Process $env:CLI "simulate","modbus","--port","5020" -PassThru -WindowStyle Hidden; Start-Sleep 4
-          & $env:CLI test $env:DEMO plc1; $a = $LASTEXITCODE; & $env:CLI run $env:DEMO --seconds 8; $b = $LASTEXITCODE
-          Stop-Process -Id $sim.Id -Force -ea 0; if ($a -or $b) { throw "demo $a $b" }
-      - name: Uninstall
-        timeout-minutes: 4
-        run: |
-          $p = Start-Process "$env:APP\unins000.exe" "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -PassThru
-          for ($i=0; $i -lt 90 -and (Test-Path $env:APP); $i++) { Start-Sleep 1 }
-          if ((Test-Path $env:APP) -or (Get-Service KyoworxOmnibus -ea 0)) { throw "uninstall left files or service" }; "ALL OK"
-  selfcheck:
-    runs-on: windows-latest
-    timeout-minutes: 15
-    steps:
-      - name: Download and install
-        timeout-minutes: 4
-        run: |
-          curl.exe -fsSL -o "$env:RUNNER_TEMP\setup.exe" $env:URL; if ($LASTEXITCODE) { throw "download" }
-          $p = Start-Process "$env:RUNNER_TEMP\setup.exe" "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -PassThru; $null = $p.Handle
-          if (-not $p.WaitForExit(180000)) { throw "timeout" }; if ($p.ExitCode) { throw "install $($p.ExitCode)" }
-          (Get-ChildItem $env:APP).Name -join ", "
-          if (Get-Service KyoworxOmnibus -ea 0) { throw "service installed without asking" }
-      - name: Self-check
-        timeout-minutes: 4
-        run: |
-          & $env:CLI self-check
-  window:
-    runs-on: windows-latest
-    timeout-minutes: 15
-    steps:
-      - name: Download and install
-        timeout-minutes: 4
-        run: |
-          curl.exe -fsSL -o "$env:RUNNER_TEMP\setup.exe" $env:URL; if ($LASTEXITCODE) { throw "download" }
-          $p = Start-Process "$env:RUNNER_TEMP\setup.exe" "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -PassThru; $null = $p.Handle
-          if (-not $p.WaitForExit(180000)) { throw "timeout" }; if ($p.ExitCode) { throw "install $($p.ExitCode)" }
-          (Get-ChildItem $env:APP).Name -join ", "
-          if (Get-Service KyoworxOmnibus -ea 0) { throw "service installed without asking" }
-      - name: Window self-test
-        timeout-minutes: 4
-        run: |
-          $out = "$env:RUNNER_TEMP\gui.txt"; $g = Start-Process "$env:APP\OMNIBUS.exe" "--self-test","`"$out`"" -PassThru; $null = $g.Handle
-          $d = $g.WaitForExit(180000); Get-Content $out -ea 0; if (-not $d) { throw "timeout" }; if ($g.ExitCode) { throw "exit $($g.ExitCode)" }
+    - name: Download and install
+      timeout-minutes: 4
+      run: 'curl.exe -fsSL -o "$env:RUNNER_TEMP\setup.exe" $env:URL; if ($LASTEXITCODE) { throw "download" }
+
+        $p = Start-Process "$env:RUNNER_TEMP\setup.exe" "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -PassThru; $null = $p.Handle
+
+        if (-not $p.WaitForExit(180000)) { throw "timeout" }; if ($p.ExitCode) { throw "install $($p.ExitCode)" }
+
+        (Get-ChildItem $env:APP).Name -join ", "
+
+        if (Get-Service KyoworxOmnibus -ea 0) { throw "service installed without asking" }
+
+        '
+    - name: Version
+      timeout-minutes: 4
+      run: '& $env:CLI version
+
+        '
+    - name: License status without a license
+      timeout-minutes: 4
+      run: '& $env:CLI license status
+
+        '
+    - name: Demo device to file
+      timeout-minutes: 4
+      run: '$sim = Start-Process $env:CLI "simulate","modbus","--port","5020" -PassThru -WindowStyle Hidden; Start-Sleep 4
+
+        & $env:CLI test $env:DEMO plc1; $a = $LASTEXITCODE; & $env:CLI run $env:DEMO --seconds 8; $b = $LASTEXITCODE
+
+        Stop-Process -Id $sim.Id -Force -ea 0; if ($a -or $b) { throw "demo $a $b" }
+
+        '
+    - name: Self-check
+      timeout-minutes: 4
+      run: '& $env:CLI self-check
+
+        '
+    - name: Window self-test
+      timeout-minutes: 4
+      run: '$out = "$env:RUNNER_TEMP\gui.txt"; $g = Start-Process "$env:APP\OMNIBUS.exe" "--self-test","`"$out`"" -PassThru; $null = $g.Handle
+
+        $d = $g.WaitForExit(180000); Get-Content $out -ea 0; if (-not $d) { throw "timeout" }; if ($g.ExitCode) { throw "exit $($g.ExitCode)" }
+
+        '
+    - name: Open the window
+      timeout-minutes: 4
+      run: 'Start-Process "$env:APP\OMNIBUS.exe"; $m = $null
+
+        for ($i=0; $i -lt 60 -and -not $m; $i++) { Start-Sleep 1; $m = Get-Process OMNIBUS -ea 0 | Where-Object MainWindowTitle | Select-Object -First 1 }
+
+        if (-not $m) { throw "no window" }; "Window: $($m.MainWindowTitle)"; Stop-Process -Id $m.Id -Force
+
+        '
+    - name: Service install and start
+      timeout-minutes: 4
+      run: '& $env:CLI service install; if ($LASTEXITCODE) { throw "install" }; & $env:CLI service start; if ($LASTEXITCODE) { throw "start" }
+
+        for ($i=0; $i -lt 60 -and "$((Get-Service KyoworxOmnibus -ea 0).Status)" -ne "Running"; $i++) { Start-Sleep 1 }; Get-Service KyoworxOmnibus
+
+        if ((Get-Service KyoworxOmnibus).Status -ne "Running") { throw "not running" }
+
+        '
+    - name: Reinstall while the service runs
+      timeout-minutes: 4
+      run: '$p = Start-Process "$env:RUNNER_TEMP\setup.exe" "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -PassThru; $null = $p.Handle
+
+        if (-not $p.WaitForExit(180000)) { throw "timeout" }; if ($p.ExitCode) { throw "install $($p.ExitCode)" }
+
+        for ($i=0; $i -lt 60 -and "$((Get-Service KyoworxOmnibus -ea 0).Status)" -ne "Running"; $i++) { Start-Sleep 1 }
+
+        if ((Get-Service KyoworxOmnibus).Status -ne "Running") { throw "not running after reinstall" }; "OK"
+
+        '
+    - name: Uninstall
+      timeout-minutes: 4
+      run: '$p = Start-Process "$env:APP\unins000.exe" "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -PassThru
+
+        for ($i=0; $i -lt 90 -and (Test-Path $env:APP); $i++) { Start-Sleep 1 }
+
+        if ((Test-Path $env:APP) -or (Get-Service KyoworxOmnibus -ea 0)) { throw "uninstall left files or service" }; "ALL OK"
+
+        '
